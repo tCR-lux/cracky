@@ -1,0 +1,8 @@
+P actions make_etude
+P ncpus @NCPUS@
+P memory_limit @MEM@
+P time_limit @TLIM@
+F comm @COMM@ D 1
+F mmed @MESH@ D 20
+F mmed @BUILD@/result_th.med R 81
+F mess @BUILD@/run_th.mess R 6

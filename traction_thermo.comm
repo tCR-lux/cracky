@@ -1,0 +1,94 @@
+import numpy as np
+DEBUT(LANG='FR')
+mesh = LIRE_MAILLAGE(FORMAT='MED', UNITE=20)
+modm = AFFE_MODELE(MAILLAGE=mesh, AFFE=_F(GROUP_MA='vol', PHENOMENE='MECANIQUE',
+                                          MODELISATION='AXIS_INCO_UPG'))
+modt = AFFE_MODELE(MAILLAGE=mesh, AFFE=_F(GROUP_MA='vol', PHENOMENE='THERMIQUE',
+                                          MODELISATION='AXIS'))
+
+# --- units: mm, s, MPa, mJ/mm3 ; steel: rho*c = 7.85e-9*4.6e8 = 3.61 ; k = 45 mW/mm/K
+T0, BETA, RHOC, LAMBDA = 20.0, 0.9, 3.61, 45.0
+TEND, NSTEP, UMAX = 100.0, 150, 15.0
+
+# --- hardening at 20 C and 400 C (400 C: ~35 % softer, to be calibrated)
+eps = np.array([0, .002, .02, .05, .10, .20, .40, .80, 1.5])   # plastic strain
+sg  = np.array([400, 400, 440, 520, 600, 690, 800, 930, 1050.])
+E, NU, SY = 200000., 0.3, 400.
+def curve(scale):
+    return DEFI_FONCTION(NOM_PARA='EPSI', NOM_RESU='SIGM',
+        VALE=sum([[SY/E*scale + e, s*scale] for e, s in zip(eps, sg)], []),
+        PROL_DROITE='LINEAIRE', INTERPOL='LIN')
+f20, f400 = curve(1.0), curve(0.65)
+nap = DEFI_NAPPE(NOM_PARA='TEMP', PARA=(20.0, 400.0), NOM_PARA_FONC='EPSI',
+                 NOM_RESU='SIGM', INTERPOL='LIN', PROL_DROITE='LINEAIRE',
+                 DEFI_FONCTION=(_F(VALE=sum([[SY/E + e, s] for e, s in zip(eps, sg)], [])),
+                                _F(VALE=sum([[SY/E*0.65 + e, 0.65*s] for e, s in zip(eps, sg)], []))))
+cE, cNU, cAL = DEFI_CONSTANTE(VALE=E), DEFI_CONSTANTE(VALE=NU), DEFI_CONSTANTE(VALE=1.2e-5)
+matm = DEFI_MATERIAU(ELAS_FO=_F(E=cE, NU=cNU, ALPHA=cAL, TEMP_DEF_ALPHA=T0),
+                     TRACTION=_F(SIGM=nap))
+matt = DEFI_MATERIAU(THER=_F(LAMBDA=LAMBDA, RHO_CP=RHOC))
+chmt = AFFE_MATERIAU(MAILLAGE=mesh, AFFE=_F(GROUP_MA='vol', MATER=matt))
+
+# --- cumulative plastic work W(p) from the 20 C curve, and adiabatic dT
+W = np.concatenate([[0], np.cumsum(0.5*(sg[1:]+sg[:-1])*np.diff(eps))])
+def Tad(p):
+    return BETA*float(np.interp(max(p, 0.0), eps, W))/RHOC
+F_Tad = FORMULE(VALE='Tad(V1)', NOM_PARA='V1', Tad=Tad)
+fld_F = CREA_CHAMP(OPERATION='AFFE', TYPE_CHAM='NOEU_NEUT_F', MAILLAGE=mesh,
+                   AFFE=_F(TOUT='OUI', NOM_CMP='X1', VALE_F=F_Tad))
+
+bc   = AFFE_CHAR_MECA(MODELE=modm, DDL_IMPO=(_F(GROUP_MA='axe', DX=0.), _F(GROUP_MA='bas', DY=0.)))
+ramp = DEFI_FONCTION(NOM_PARA='INST', VALE=(0., 0., TEND, UMAX), PROL_DROITE='CONSTANT')
+pull = AFFE_CHAR_MECA_F(MODELE=modm, DDL_IMPO=_F(GROUP_MA='haut', DY=ramp))
+adia = AFFE_CHAR_THER(MODELE=modt, FLUX_REP=_F(GROUP_MA='haut', FLUX_NUL='OUI'))
+
+tl   = DEFI_LIST_REEL(DEBUT=0.0, INTERVALLE=_F(JUSQU_A=TEND, NOMBRE=NSTEP))
+lstm = DEFI_LIST_INST(DEFI_LIST=_F(LIST_INST=tl),
+        ECHEC=_F(EVENEMENT='ERREUR', ACTION='DECOUPE', SUBD_METHODE='MANUEL',
+                 SUBD_PAS=4, SUBD_NIVEAU=6))
+
+Tf   = CREA_CHAMP(OPERATION='AFFE', TYPE_CHAM='NOEU_TEMP_R', MAILLAGE=mesh,
+                  AFFE=_F(TOUT='OUI', NOM_CMP='TEMP', VALE=T0))
+Tres = CREA_RESU(OPERATION='AFFE', TYPE_RESU='EVOL_THER', NOM_CHAM='TEMP',
+                 AFFE=_F(CHAM_GD=Tf, INST=0.0))
+
+dt = TEND / NSTEP
+for n in range(1, NSTEP + 1):
+    t0, t1 = (n-1)*dt, n*dt
+    cm = AFFE_MATERIAU(MAILLAGE=mesh, AFFE=_F(GROUP_MA='vol', MATER=matm),
+                       AFFE_VARC=_F(TOUT='OUI', NOM_VARC='TEMP', CHAM_GD=Tf, VALE_REF=T0))
+    common = dict(MODELE=modm, CHAM_MATER=cm, EXCIT=(_F(CHARGE=bc), _F(CHARGE=pull)),
+        COMPORTEMENT=_F(RELATION='VMIS_ISOT_TRAC', DEFORMATION='SIMO_MIEHE', GROUP_MA='vol'),
+        INCREMENT=_F(LIST_INST=lstm, INST_FIN=t1),
+        NEWTON=_F(REAC_ITER=1), CONVERGENCE=_F(RESI_GLOB_RELA=1e-6, ITER_GLOB_MAXI=25),
+        SOLVEUR=_F(METHODE='MUMPS'))
+    if n == 1:
+        res = STAT_NON_LINE(**common)
+    else:
+        res = STAT_NON_LINE(reuse=res, RESULTAT=res, ETAT_INIT=_F(EVOL_NOLI=res), **common)
+    res = CALC_CHAMP(reuse=res, RESULTAT=res, INST=t1, VARI_INTERNE='VARI_NOEU')
+
+    p1 = CREA_CHAMP(OPERATION='EXTR', TYPE_CHAM='NOEU_VAR2_R', NOM_CHAM='VARI_NOEU', RESULTAT=res, INST=t1)
+    p0 = CREA_CHAMP(OPERATION='EXTR', TYPE_CHAM='NOEU_VAR2_R', NOM_CHAM='VARI_NOEU', RESULTAT=res, INST=t0)
+    a1 = CREA_CHAMP(OPERATION='EVAL', TYPE_CHAM='NOEU_NEUT_R', CHAM_F=fld_F, CHAM_PARA=(p1,))
+    a0 = CREA_CHAMP(OPERATION='EVAL', TYPE_CHAM='NOEU_NEUT_R', CHAM_F=fld_F, CHAM_PARA=(p0,))
+    dN = CREA_CHAMP(OPERATION='COMB', TYPE_CHAM='NOEU_NEUT_R',
+                    COMB=(_F(CHAM_GD=a1, COEF_R=1.0), _F(CHAM_GD=a0, COEF_R=-1.0)))
+    dT = CREA_CHAMP(OPERATION='ASSE', TYPE_CHAM='NOEU_TEMP_R', MAILLAGE=mesh,
+                    ASSE=_F(TOUT='OUI', CHAM_GD=dN, NOM_CMP='X1', NOM_CMP_RESU='TEMP'))
+    Tp = CREA_CHAMP(OPERATION='COMB', TYPE_CHAM='NOEU_TEMP_R',
+                    COMB=(_F(CHAM_GD=Tf, COEF_R=1.0), _F(CHAM_GD=dT, COEF_R=1.0)))
+
+    ll = DEFI_LIST_REEL(DEBUT=t0, INTERVALLE=_F(JUSQU_A=t1, NOMBRE=1))
+    th = THER_LINEAIRE(MODELE=modt, CHAM_MATER=chmt, EXCIT=_F(CHARGE=adia),
+                       ETAT_INIT=_F(CHAM_NO=Tp), INCREMENT=_F(LIST_INST=ll),
+                       PARM_THETA=1.0)
+    Tn = CREA_CHAMP(OPERATION='EXTR', TYPE_CHAM='NOEU_TEMP_R', NOM_CHAM='TEMP', RESULTAT=th, INST=t1)
+    Tres = CREA_RESU(reuse=Tres, RESULTAT=Tres, OPERATION='AFFE', TYPE_RESU='EVOL_THER',
+                     NOM_CHAM='TEMP', AFFE=_F(CHAM_GD=Tn, INST=t1))
+    DETRUIRE(CONCEPT=_F(NOM=(Tf, cm, p1, p0, a1, a0, dN, dT, Tp, ll, th)))
+    Tf = Tn
+
+IMPR_RESU(FORMAT='MED', UNITE=80, RESU=(_F(RESULTAT=res, NOM_CHAM=('DEPL', 'VARI_NOEU')),
+                                       _F(RESULTAT=Tres, NOM_CHAM='TEMP')))
+FIN()
