@@ -1,0 +1,13 @@
+P actions make_etude
+P mpi_nbcpu @MPI_NBCPU_post@
+P mpi_nbnoeud 1
+P ncpus @NCPUS@
+P memory_limit @MEM_MB_post@
+P time_limit @TLIM_post@
+F comm @COMM@ D 1
+R base @BUILD@/base D 0
+F libr @BUILD@/force.dat R 8
+F libr @BUILD@/neck.dat R 9
+F mmed @BUILD@/result.med R 80
+F mmed @BUILD@/gauss.med R 81
+F mess @BUILD@/run_post.mess R 6

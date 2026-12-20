@@ -1,0 +1,79 @@
+POURSUITE(LANG='FR')
+
+# 1) reactions: small, all instants
+res = CALC_CHAMP(
+        reuse=res,
+        RESULTAT=res,
+        FORCE='REAC_NODA',
+)
+
+F = POST_RELEVE_T(
+    ACTION=_F(
+        INTITULE='F',
+        GROUP_NO='haut',
+        RESULTAT=res,
+        NOM_CHAM='REAC_NODA',
+        TOUT_ORDRE='OUI',
+        RESULTANTE='DY',
+        REPERE='GLOBAL',
+        OPERATION='EXTRACTION'
+    )
+)
+
+IMPR_TABLE(
+    TABLE=F,
+    UNITE=8,
+    FORMAT='TABLEAU',
+    SEPARATEUR=' ',
+    NOM_PARA=('INST', 'DY')
+)
+
+D = POST_RELEVE_T(
+    ACTION=_F(
+        INTITULE='neck',
+        GROUP_NO='bas',
+        RESULTAT=res,
+        NOM_CHAM='DEPL',
+        TOUT_ORDRE='OUI',
+        NOM_CMP=('DX', 'DY'),
+        OPERATION='EXTRACTION'
+    )
+)
+
+IMPR_TABLE(
+    TABLE=D,
+    UNITE=9,
+    FORMAT='TABLEAU',
+    SEPARATEUR=' ',
+    NOM_PARA=('INST', 'COOR_X', 'COOR_Y', 'DX', 'DY')
+)
+
+res = CALC_CHAMP(
+        reuse=res,
+        RESULTAT=res,
+        CONTRAINTE='SIEF_NOEU',
+        VARI_INTERNE='VARI_NOEU',
+)
+
+# 2) heavy nodal fields: every 25th archived index + the last one. If it is still heavy, try 50 on 1 rank while monitoring memory with free -h for example
+stride = 1                      # 1 = every archived instant, 25 = light
+idx = list(res.getIndexes())    # check the name for v17
+sel = tuple(sorted(set(idx[::stride] + [idx[-1]])))
+
+res = CALC_CHAMP(reuse=res, RESULTAT=res, NUME_ORDRE=sel,
+                 CONTRAINTE='SIEF_NOEU', VARI_INTERNE='VARI_NOEU')
+IMPR_RESU(FORMAT='MED', UNITE=80, PROC0='OUI', VERSION_MED='3.3.1',
+          RESU=(_F(RESULTAT=res, NUME_ORDRE=sel, NOM_CHAM=('SIEF_NOEU', 'VARI_NOEU'),
+                   IMPR_NOM_VARI='OUI'),
+                _F(RESULTAT=res, NUME_ORDRE=sel, NOM_CHAM='DEPL', NOM_CMP=('DX', 'DY'))))
+
+try:
+    IMPR_RESU(FORMAT='MED', UNITE=81, PROC0='OUI', VERSION_MED='3.3.1',
+              RESU=_F(RESULTAT=res, NOM_CHAM='VARI_ELGA', NOM_CMP=('V1', 'V2'),
+                      NUME_ORDRE=idx[-1]))
+except Exception as err:
+    print("VARI_ELGA not written:", err)
+FIN()
+
+
+FIN()
