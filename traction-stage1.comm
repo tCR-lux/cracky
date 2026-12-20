@@ -1,0 +1,160 @@
+DEBUT(LANG='FR')
+mesh = LIRE_MAILLAGE(FORMAT='MED', UNITE=20)
+mesh = DEFI_GROUP(
+    reuse=mesh,
+    MAILLAGE=mesh,
+    CREA_GROUP_NO=(
+        _F(
+            GROUP_MA='haut'
+        ),
+        _F(
+            GROUP_MA='bas'
+        ),
+        _F(
+            GROUP_MA='axe'
+        )
+    )
+)
+model = AFFE_MODELE(
+    MAILLAGE=mesh,
+    AFFE=_F(
+        GROUP_MA='vol',
+        PHENOMENE='MECANIQUE',
+        # No regularisation
+        MODELISATION='AXIS_INCO_UPG'
+        # Regularisation on C_GONF et PENA_LAGR_INCO
+        # Not implemented with v17.4
+        # MODELISATION='AXIS_GRAD_INCO'
+    )
+)
+
+import os, sys
+for d in ("/build", os.path.abspath("build"), os.getcwd()):
+    print("CHECK", d, os.path.exists(os.path.join(d, "material.py")))
+sys.path.insert(0, "/build")
+from material import E, nu, eps_tot, sig_p
+
+tract = DEFI_FONCTION(
+    NOM_PARA='EPSI',
+    NOM_RESU='SIGM',
+    VALE=sum([[a, b] for a, b in zip(eps_tot, sig_p)], []),
+    PROL_DROITE='LINEAIRE',
+    INTERPOL='LIN'
+)
+mat = DEFI_MATERIAU(
+    ELAS=_F(E=E, NU=nu),
+    TRACTION=_F(SIGM=tract),
+    ROUSSELIER=_F(D=2.0, SIGM_1=350.0, PORO_INIT=0.001),   # to be calibrated
+    # Try to reduce the influence of rousselier
+    # ROUSSELIER=_F(D=2.0, SIGM_1=450.0, PORO_INIT=0.0001),   # to be calibrated
+    # Regularisation: PENA_LAGR_INCO=10*400 and C ≈ 400 × 0,5**2 = 100 N
+    # NON_LOCAL=_F(C_GONF=100.0, PENA_LAGR_INCO=4000.0),
+    # Alternative regularisation with viscous stress
+    # VISC_ELAS=_F(K=2000.0, TAU=0.01),
+)
+
+chmat = AFFE_MATERIAU(MAILLAGE=mesh, AFFE=_F(GROUP_MA='vol', MATER=mat))
+
+bc = AFFE_CHAR_MECA(
+    MODELE=model,
+    DDL_IMPO=(
+        _F(
+            GROUP_MA='axe',
+            DX=0.0
+        ),
+        _F(
+            GROUP_MA='bas',
+            DY=0.0
+        )
+    )
+)
+Umax = 15.0
+#ramp = DEFI_FONCTION(
+#    NOM_PARA='INST',
+#    VALE=(0.0, 0.0, 1.0, Umax),
+#    PROL_DROITE='CONSTANT'
+#)
+
+t1, t2 = 0.20, 0.30
+s1 = 15.0            # original slope: U(0.2) = 3.0
+s2 = 7.5             # half speed in the neck: U(0.3) = 3.75
+U1 = s1 * t1
+U2 = U1 + s2 * (t2 - t1)
+s3 = (Umax - U2) / (1.0 - t2)    # = 16.07, so U(1.0) = 15
+
+ramp = DEFI_FONCTION(
+    NOM_PARA='INST',
+    VALE=(0.0, 0.0,
+          t1,  U1,
+          t2,  U2,
+          1.0, Umax),
+    PROL_DROITE='CONSTANT',
+    PROL_GAUCHE='CONSTANT',
+    INTERPOL='LIN',
+)
+
+pull = AFFE_CHAR_MECA_F(
+    MODELE=model,
+    DDL_IMPO=_F(GROUP_MA='haut', DY=ramp)
+)
+
+times = DEFI_LIST_REEL(
+    DEBUT=0.0,
+    INTERVALLE=(
+        _F(JUSQU_A=0.050,  PAS=0.0025),
+        _F(JUSQU_A=0.195,  PAS=0.05  ),
+        _F(JUSQU_A=0.23 ,  PAS=0.005 ),
+        _F(JUSQU_A=0.26 , PAS=0.001  ),
+        _F(JUSQU_A=1.0  ,  PAS=0.005 ),
+    ),
+)
+lst = DEFI_LIST_INST(
+    DEFI_LIST=_F(
+        LIST_INST=times
+    ),
+    ECHEC=_F(
+        EVENEMENT='ERREUR',
+        ACTION='DECOUPE',
+        SUBD_METHODE='MANUEL',
+        SUBD_PAS=4,
+        SUBD_NIVEAU=6
+    )
+)
+
+t_end_stage1 = 0.26
+common = dict(
+    MODELE=model,
+    CHAM_MATER=chmat,
+    EXCIT=(_F(CHARGE=bc), _F(CHARGE=pull)),
+    COMPORTEMENT=_F(
+        RELATION='ROUSSELIER',
+        # Avoid damaging model to check plasticity and mesh
+        # RELATION='VMIS_ISOT_TRAC',
+        DEFORMATION='SIMO_MIEHE',
+        GROUP_MA='vol',
+        ITER_INTE_MAXI=100, RESI_INTE=1e-6, 
+        # Alternative regularisation with viscous stress
+        # REGU_VISC='OUI'
+    ),
+    NEWTON=_F(
+        MATRICE='TANGENTE',
+        REAC_ITER=1
+    ),
+    CONVERGENCE=_F(RESI_GLOB_RELA=1e-6, ITER_GLOB_MAXI=25),
+    SOLVEUR=_F(METHODE='MUMPS')
+    #SOLVEUR=_F(
+    #    METHODE='PETSC',
+    #    ALGORITHME='FGMRES',     # défaut, adapté aux matrices non symétriques
+    #    PRE_COND='LDLT_SP',      # défaut
+    #    RESI_RELA=1e-6
+    #)
+)
+
+res = STAT_NON_LINE(
+    INCREMENT=_F(
+        LIST_INST=lst,
+        INST_FIN=t_end_stage1
+    ),
+    **common
+)
+FIN()

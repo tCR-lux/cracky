@@ -1,0 +1,103 @@
+POURSUITE(LANG='FR')
+
+t_end_stage1 = 0.26
+t_end_stage2 = 0.295
+
+common = dict(
+    MODELE=model,
+    CHAM_MATER=chmat,
+    EXCIT=(_F(CHARGE=bc), _F(CHARGE=pull)),
+    COMPORTEMENT=_F(
+        RELATION='ROUSSELIER',
+        # Avoid damaging model to check plasticity and mesh
+        # RELATION='VMIS_ISOT_TRAC',
+        DEFORMATION='SIMO_MIEHE',
+        GROUP_MA='vol',
+        ITER_INTE_MAXI=400,
+        RESI_INTE=1e-5,
+        # Alternative regularisation with viscous stress
+        # REGU_VISC='OUI'
+    ),
+    NEWTON=_F(
+        MATRICE='TANGENTE',
+        REAC_ITER=1
+    ),
+    # CONVERGENCE=_F(RESI_GLOB_RELA=1e-6, ITER_GLOB_MAXI=15, ITER_GLOB_ELAS=100),
+    # Relax convergence check:
+    CONVERGENCE=_F(
+        RESI_GLOB_RELA=1e-4, # Due to the peak near singularity
+        ITER_GLOB_MAXI=20,
+    ),
+    SOLVEUR=_F(METHODE='MUMPS')
+    #SOLVEUR=_F(
+    #    METHODE='PETSC',
+    #    ALGORITHME='FGMRES',     # défaut, adapté aux matrices non symétriques
+    #    PRE_COND='LDLT_SP',      # défaut
+    #    RESI_RELA=1e-6
+    #)
+)
+
+stage2 = dict(common)
+# stage2['RECH_LINEAIRE'] = _F(
+#    METHODE='CORDE',
+#    ITER_LINE_MAXI=10
+#)
+# stage2['NEWTON'] = _F(
+#    PREDICTION='EXTRAPOLE',
+#    MATRICE='TANGENTE',
+#    REAC_ITER=1
+#)
+# stage2['CONVERGENCE'] = _F(
+#    RESI_GLOB_RELA=1e-6,
+#    ITER_GLOB_MAXI=40
+#)
+
+# Try to solve the instability:
+times2 = DEFI_LIST_REEL(
+    DEBUT=t_end_stage1,
+    INTERVALLE=(
+        _F(JUSQU_A=0.27  , PAS=0.001    ),
+        _F(JUSQU_A=0.2785, PAS=0.00025  ),
+        _F(JUSQU_A=0.2800, PAS=0.0002   ),
+        _F(JUSQU_A=0.2900, PAS=0.0001   ),
+        _F(JUSQU_A=0.295 , PAS=0.000001 ),
+#        _F(JUSQU_A=0.299 , PAS=0.000005 ),
+#        _F(JUSQU_A=0.301 , PAS=0.0000025),
+    ),
+)
+lst2 = DEFI_LIST_INST(
+    METHODE='MANUEL',
+    DEFI_LIST=_F(LIST_INST=times2),
+    ECHEC=_F(
+        EVENEMENT='ERREUR',
+        ACTION='DECOUPE',
+        SUBD_METHODE='MANUEL',
+        SUBD_PAS=4,
+        SUBD_NIVEAU=10,
+        SUBD_PAS_MINI=1e-9
+    ),
+)
+#
+
+try:
+    res = STAT_NON_LINE(
+        reuse=res,
+        RESULTAT=res,
+        ETAT_INIT=_F(
+            EVOL_NOLI=res,
+            INST=t_end_stage1
+        ),
+        INCREMENT=_F(
+            LIST_INST=lst2,
+            INST_INIT=t_end_stage1,
+            INST_FIN=t_end_stage2
+        ),
+        AFFICHAGE=_F(
+            INFO_RESIDU='OUI'
+        ),
+        **stage2
+    )
+except Exception as err:
+    print("STAT_NON_LINE stopped:", err)
+finally:
+    FIN()

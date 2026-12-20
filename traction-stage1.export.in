@@ -1,0 +1,11 @@
+P actions make_etude
+P mpi_nbcpu @MPI_NBCPU_1@
+P mpi_nbnoeud 1
+P ncpus @NCPUS@
+P memory_limit @MEM_MB_1@
+P time_limit @TLIM_1@
+F comm @COMM@ D 1
+F mmed @BUILD@/sample.med D 20
+F libr @BUILD@/material.py D 0
+R base @BUILD@/base R 0
+F mess @BUILD@/run_stage1.mess R 6

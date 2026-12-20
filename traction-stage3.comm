@@ -1,0 +1,126 @@
+POURSUITE(LANG='FR')
+
+t_end_stage2 = 0.295
+t_end_stage3 = 0.35          # raise to run past the peak (about 0.3083)
+dt0, dt_max = 1e-6, 1e-5   # first step / largest step allowed
+
+common = dict(
+    MODELE=model,
+    CHAM_MATER=chmat,
+    EXCIT=(_F(CHARGE=bc), _F(CHARGE=pull)),
+    COMPORTEMENT=_F(
+        RELATION='ROUSSELIER',
+        DEFORMATION='SIMO_MIEHE',
+        GROUP_MA='vol',
+        ITER_INTE_MAXI=400,
+        RESI_INTE=1e-5,        # default; go back to 1e-4 only if the local integration fails
+    ),
+    NEWTON=_F(MATRICE='TANGENTE', REAC_ITER=1),
+    CONVERGENCE=_F(RESI_GLOB_RELA=1e-4, ITER_GLOB_MAXI=10),
+    SOLVEUR=_F(METHODE='MUMPS'),
+)
+stage3 = dict(common)
+
+# Try to solve the instability:
+times3 = DEFI_LIST_REEL(VALE=(t_end_stage2, t_end_stage2 + dt0, t_end_stage3))
+
+lst3 = DEFI_LIST_INST(
+    METHODE='AUTO',
+    DEFI_LIST=_F(LIST_INST=times3, PAS_MINI=1e-8, PAS_MAXI=dt_max),
+    ADAPTATION=_F(EVENEMENT='TOUT_INST',
+                  MODE_CALCUL_TPLUS='ITER_NEWTON',
+                  NB_ITER_NEWTON_REF=4),
+    ECHEC=_F(EVENEMENT='ERREUR', ACTION='DECOUPE',
+             SUBD_METHODE='MANUEL', SUBD_PAS=4, SUBD_NIVEAU=5,
+             SUBD_PAS_MINI=1e-9),
+)
+
+try:
+    res = STAT_NON_LINE(
+        reuse=res,
+        RESULTAT=res,
+        ETAT_INIT=_F(EVOL_NOLI=res, INST=t_end_stage2,
+                    CRITERE='ABSOLU', PRECISION=1e-9),
+        INCREMENT=_F(
+            LIST_INST=lst3,
+            INST_INIT=t_end_stage2,
+            INST_FIN=t_end_stage3
+        ),
+        AFFICHAGE=_F(INFO_RESIDU='OUI'),
+        ARCHIVAGE=_F(PAS_ARCH=10),
+        **stage3
+    )
+except Exception as err:
+    print("STAT_NON_LINE stopped:", err)
+
+FIN()
+#res = CALC_CHAMP(
+#    reuse=res,
+#    RESULTAT=res,
+#    FORCE='REAC_NODA',
+#    CONTRAINTE='SIEF_NOEU',
+#    VARI_INTERNE='VARI_NOEU'
+#)
+#
+#F = POST_RELEVE_T(
+#    ACTION=_F(
+#        INTITULE='F',
+#        GROUP_NO='haut',
+#        RESULTAT=res,
+#        NOM_CHAM='REAC_NODA',
+#        TOUT_ORDRE='OUI',
+#        RESULTANTE='DY',
+#        REPERE='GLOBAL',
+#        OPERATION='EXTRACTION'
+#    )
+#)
+#IMPR_TABLE(
+#    TABLE=F,
+#    UNITE=8,
+#    FORMAT='TABLEAU',
+#    SEPARATEUR=' ',
+#    NOM_PARA=('INST', 'DY')
+#)
+#
+#D = POST_RELEVE_T(
+#    ACTION=_F(
+#        INTITULE='neck',
+#        GROUP_NO='bas',
+#        RESULTAT=res,
+#        NOM_CHAM='DEPL',
+#        TOUT_ORDRE='OUI',
+#        NOM_CMP=('DX', 'DY'),
+#        OPERATION='EXTRACTION'
+#    )
+#)
+#
+#IMPR_TABLE(
+#    TABLE=D,
+#    UNITE=9,
+#    FORMAT='TABLEAU',
+#    SEPARATEUR=' ',
+#    NOM_PARA=('INST', 'COOR_X', 'COOR_Y', 'DX', 'DY')
+#)
+#
+#IMPR_RESU(
+#    FORMAT='MED',
+#    UNITE=80,
+#    PROC0='OUI',
+#    VERSION_MED='3.3.1',
+#    RESU=(
+#        _F(RESULTAT=res,
+#        NOM_CHAM=('SIEF_NOEU', 'VARI_NOEU'),
+#        IMPR_NOM_VARI='OUI'),
+#        _F(RESULTAT=res,
+#        NOM_CHAM='DEPL',
+#        NOM_CMP=('DX', 'DY')),
+#    ),
+#)
+#
+# Gauss-point internal variables of the last instant (own file, own try)
+#try:
+#    IMPR_RESU(FORMAT='MED', UNITE=81, PROC0='OUI', VERSION_MED='3.3.1',
+#                RESU=_F(RESULTAT=res, NOM_CHAM='VARI_ELGA', NOM_CMP=('V1', 'V2'),
+#                        INST=t_end_stage3, CRITERE='RELATIF', PRECISION=1e-9))
+#except Exception as err:
+#    print("VARI_ELGA not written:", err)

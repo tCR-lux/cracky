@@ -1,0 +1,9 @@
+P actions make_etude
+P mpi_nbcpu @MPI_NBCPU_3@
+P mpi_nbnoeud 1
+P ncpus @NCPUS@
+P memory_limit @MEM_MB_3@
+P time_limit @TLIM_3@
+F comm @COMM@ D 1
+R base @BUILD@/base DR 0
+F mess @BUILD@/run_stage3.mess R 6
