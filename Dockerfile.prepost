@@ -1,0 +1,25 @@
+FROM python:3.12-slim
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      libgomp1 \
+      libglu1-mesa \
+      libgl1 \
+      libxrender1 \
+      libxcursor1 \
+      libxft2 \
+      libxinerama1 \
+      ffmpeg \
+      libtk8.6 \
+      libx11-6 \
+    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir \
+      # Code Aster 17.4:
+      #  HDF5 : 1.10.7
+      #  MED : 4.2.0
+      gmsh==4.11.1 \
+      # match docker run --rm simvia/code_aster:17.4.0 bash -c '. /opt/activate.sh; python3 -c "import medcoupling as m; print(m.MEDCouplingVersionStr())"'
+      medcoupling==9.13.0  \
+      numpy \
+      scipy \
+      matplotlib \
+      pandas \
+      pillow
